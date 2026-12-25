@@ -130,6 +130,7 @@ for i in range(epoch):
     with torch.no_grad():
         evoutputs = torch.zeros(evalx.shape[0]).to(device)
         tempoutputs = torch.zeros(evoutputs.shape[0], num_cls).to(device)
+
         evlabel = evaly.to(dtype).to(device)
 
         for z in range(evoutputs.shape[0]):

@@ -360,15 +360,15 @@ class EEGformer(nn.Module):
 
     # BCE - does not need one hot encoding
     def bceloss(self, xf, label):  # BCE loss
-        if len(xf.shape)<3:
-            xf = xf.reshape(1, xf.shape[0], xf.shape[1])
+        if len(xf.shape) == 1:
+            xf = xf.reshape(1, xf.shape[0])
         ls = -(label * torch.log(xf[:, 1]) + (1 - label) * torch.log(xf[:, 0]))
         ls = torch.mean(ls)
         return ls
 
     def bceloss_w(self, xf, label, numpos, numtot):  # Weighted BCE loss
-        if len(xf.shape)==1:
-            xf = xf.reshape(xf.shape[0], 1)
+        if len(xf.shape) == 1:
+            xf = xf.reshape(1, xf.shape[0])
         w0 = numtot / (2 * (numtot - numpos))
         w1 = numtot / (2 * numpos)
         ls = -(w1 * label * torch.log(xf[:, 1]) + w0 * (1 - label) * torch.log(xf[:, 0]))
