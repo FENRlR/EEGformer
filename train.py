@@ -80,7 +80,7 @@ CF_second = 2
 
 # dtype = torch.float16
 dtype = torch.float32
-epoch = 5#100
+epoch = 100
 bs = 750 #500
 
 keep_latest3 = True
