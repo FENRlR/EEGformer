@@ -13,7 +13,7 @@ import models
 import utils
 
 os.environ["CUDA_VISIBLE_DEVICES"] = "0"
-torch.manual_seed(1234)
+torch.manual_seed(1557)
 
 print(f"CUDA : {torch.cuda.is_available()}")
 
@@ -21,7 +21,7 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # - Number of Channels : 1
 esrinput = torch.tensor(pd.read_csv("./Epileptic Seizure Recognition/Epileptic Seizure Recognition.csv").values[0:, 1:178].astype(np.float32)) # truncation : 178 -> 177
-esrlabel = torch.tensor(pd.read_csv("./Epileptic Seizure Recognition/Epileptic Seizure Recognition.csv").values[0:, 179].astype(np.float32)) # label stands at 179
+esrlabel = torch.tensor(pd.read_csv("./Epileptic Seizure Recognition/Epileptic Seizure Recognition.csv").values[0:, 179].astype(np.float32)).unsqueeze(-1) # label stands at 179
 
 for i in range(esrlabel.shape[0]):
     if esrlabel[i] != 1:
@@ -80,8 +80,8 @@ CF_second = 2
 
 # dtype = torch.float16
 dtype = torch.float32
-epoch = 30#100
-bs = 750#500
+epoch = 100
+bs = 750 #500
 
 keep_latest3 = True
 
@@ -93,7 +93,6 @@ if load_pretrain is True:
 else:
     model = models.EEGformer(esrx[0], num_cls, input_channels, kernel_size, num_blocks, num_heads_rtm, num_heads_stm, num_heads_ttm, num_submatrices, CF_second, dtype)
 model.to(device)
-
 
 num_data = esry.squeeze().shape[0]
 
@@ -113,13 +112,9 @@ for i in range(epoch):
     model.train()
     for j in range((int)(num_data / bs)):
         optimizer.zero_grad()
-        outputs = torch.zeros(bs, num_cls).to(device)
         label = esry[j * bs:j * bs + bs].to(dtype).to(device)
-        #label = F.one_hot(label.long(), num_classes=num_cls) # one hot - for eegloss, eegloss_light, and eegloss_wol1
-
-        for z in range(bs):
-            inputs = esrx[j * bs + z].to(dtype).to(device)
-            outputs[z] = model(inputs)
+        inputs = esrx[j * bs:j * bs + bs].to(dtype).to(device)
+        outputs = model(inputs)
 
         #loss = model.eegloss(outputs, label, 0.005)# needs one hot encoding, L1_reg_const = 0.005
         loss = model.bceloss_w(outputs, label, truenum, esry.shape[0])

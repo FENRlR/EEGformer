@@ -68,23 +68,17 @@ class GenericTFB(nn.Module):
         self.mlp = Mlp(in_features=self.M_size1, hidden_features=int(self.M_size1 * 4), act_layer=nn.GELU, dtype=self.dtype)  # mlp_ratio=4
 
     def forward(self, x, savespace):
-        qkvspace = torch.zeros(3, x.shape[2], x.shape[0] + 1, self.hA, self.Dh, dtype=self.dtype).to(device)  # Q, K, V
-        atspace = torch.zeros(x.shape[2], self.hA, x.shape[0] + 1, x.shape[0] + 1, dtype=self.dtype).to(device)
-        imv = torch.zeros(x.shape[2], x.shape[0] + 1, self.hA, self.Dh, dtype=self.dtype).to(device)
-
-        qkvspace = torch.einsum('xhdm,ijm -> xijhd', self.Wqkv, self.lnorm(savespace))  # Q, K, V
+        qkvspace = torch.einsum('xhdm,bijm -> xbijhd', self.Wqkv, self.lnorm(savespace))  # Q, K, V
 
         # - Attention score
-        atspace = (qkvspace[0].clone().transpose(1, 2) / math.sqrt(self.Dh)) @ qkvspace[1].clone().transpose(1,2).transpose(-2, -1)
+        atspace = (qkvspace[0].clone().transpose(-1, -2) / math.sqrt(self.Dh)) @ qkvspace[1].clone().transpose(-1, -2).transpose(-2, -1)
 
         # - Intermediate vectors
-        imv = (atspace.clone() @ qkvspace[2].clone().transpose(1, 2)).transpose(1, 2)
+        imv = (atspace.clone() @ qkvspace[2].clone().transpose(-1, -2)).transpose(-1, -2)
 
-        # - NOW SAY HELLO TO NEW Z!
-        savespace = torch.einsum('nm,ijm -> ijn', self.Wo, imv.clone().reshape(x.shape[2], x.shape[0] + 1, self.M_size1)) + savespace  # z'
-
-        # - normalized by LN() and passed through a multilayer perceptron (MLP)
-        savespace = self.mlp(self.lnormz(savespace)) + savespace  # new z
+        # - NEW Z
+        savespace = torch.einsum('nm,bijm -> bijn', self.Wo, imv.clone().reshape(imv.shape[0], x.shape[-1], x.shape[-3] + 1, self.M_size1)) + savespace  # z'
+        savespace = self.mlp(self.lnormz(savespace)) + savespace  # new z, normalized by LN() and passed through a multilayer perceptron (MLP)
 
         return savespace
 
@@ -106,23 +100,17 @@ class TemporalTFB(nn.Module):
         self.mlp = Mlp(in_features=self.M_size1, hidden_features=int(self.M_size1 * 4), act_layer=nn.GELU, dtype=self.dtype)  # mlp_ratio=4
 
     def forward(self, x, savespace):
-        qkvspace = torch.zeros(3, self.avgf + 1, self.hA, self.Dh, dtype=self.dtype).to(device)  # Q, K, V
-        atspace = torch.zeros(self.hA, self.avgf + 1, self.avgf + 1, dtype=self.dtype).to(device)
-        imv = torch.zeros(self.avgf + 1, self.hA, self.Dh, dtype=self.dtype).to(device)
-
-        qkvspace = torch.einsum('xhdm,im -> xihd', self.Wqkv, self.lnorm(savespace))  # Q, K, V
+        qkvspace = torch.einsum('xhdm,bim -> xbihd', self.Wqkv, self.lnorm(savespace))  # Q, K, V
 
         # - Attention score
-        atspace = (qkvspace[0].clone().transpose(0, 1) / math.sqrt(self.Dh)) @ qkvspace[1].clone().transpose(0, 1).transpose(-2, -1)
+        atspace = (qkvspace[0].clone().transpose(-3, -2) / math.sqrt(self.Dh)) @ qkvspace[1].clone().transpose(-3, -2).transpose(-2, -1)
 
         # - Intermediate vectors
-        imv = (atspace.clone() @ qkvspace[2].clone().transpose(0, 1)).transpose(0, 1)
+        imv = (atspace.clone() @ qkvspace[2].clone().transpose(-3, -2)).transpose(-3, -2)
 
-        # - NOW SAY HELLO TO NEW Z!
-        savespace = torch.einsum('nm,im -> in', self.Wo, imv.clone().reshape(self.avgf + 1, self.M_size1)) + savespace  # z'
-
-        # - normalized by LN() and passed through a multilayer perceptron (MLP)
-        savespace = self.mlp(self.lnormz(savespace)) + savespace  # new z
+        # - NEW Z
+        savespace = torch.einsum('nm,bim -> bin', self.Wo, imv.clone().reshape(imv.shape[0], self.avgf + 1, self.M_size1)) + savespace  # z'
+        savespace = self.mlp(self.lnormz(savespace)) + savespace  # new z, normalized by LN() and passed through a multilayer perceptron (MLP)
 
         return savespace
 
@@ -146,7 +134,7 @@ class ODCM(nn.Module):
         x = self.relu(x)
         x = self.cvf3(x)
         x = self.relu(x)
-        x = torch.reshape(x, ((int)(x.shape[0] / self.ncf), self.ncf, (int)(x.shape[1])))
+        x = torch.reshape(x, (x.shape[0],(int)(x.shape[-2] / self.ncf), self.ncf, (int)(x.shape[-1])))
 
         return x
 
@@ -167,17 +155,17 @@ class RTM(nn.Module):  # Regional transformer module
 
         self.weight = nn.Parameter(torch.randn(self.M_size1, self.inputshape[1], dtype=self.dtype))
         self.bias = nn.Parameter(torch.zeros(self.inputshape[2], self.inputshape[0] + 1, self.M_size1, dtype=self.dtype))  # S x C x D
-        self.cls = nn.Parameter(torch.zeros(self.inputshape[2], 1, self.M_size1, dtype=self.dtype))
+        self.cls = nn.Parameter(torch.zeros(1, self.inputshape[2], 1, self.M_size1, dtype=self.dtype))
         trunc_normal(self.bias, std=.02)
         trunc_normal(self.cls, std=.02)
         self.tfb = nn.ModuleList([GenericTFB(self.M_size1, self.hA, self.dtype) for _ in range(self.tK)])
 
     def forward(self, x):
-        x = x.transpose(0, 1).transpose(1, 2)  # C x D x S
+        x = x.transpose(-3, -2).transpose(-2, -1)  # C x D x S
+        savespace = torch.einsum('lm,bjmi -> bijl', self.weight, x)
 
-        savespace = torch.zeros(x.shape[2], x.shape[0], self.M_size1, dtype=self.dtype).to(device)  # S x C x D
-        savespace = torch.einsum('lm,jmi -> ijl', self.weight, x)
-        savespace = torch.cat((self.cls, savespace), dim=1)  # ! -> S x (C+1) x D
+        cls = self.cls.expand(savespace.size(0), -1, -1, -1)
+        savespace = torch.cat((cls, savespace), dim=2)  # ! -> S x (C+1) x D
         savespace = torch.add(savespace, self.bias)  # z -> S x C x D
 
         for tfb in self.tfb:
@@ -202,17 +190,16 @@ class STM(nn.Module):  # Synchronous transformer module
 
         self.weight = nn.Parameter(torch.randn(self.M_size1, self.inputshape[1], dtype=self.dtype))
         self.bias = nn.Parameter(torch.zeros(self.inputshape[2], self.inputshape[0] + 1, self.M_size1, dtype=self.dtype))  # S x C x D
-        self.cls = nn.Parameter(torch.zeros(self.inputshape[2], 1, self.M_size1, dtype=self.dtype))
+        self.cls = nn.Parameter(torch.zeros(1, self.inputshape[2], 1, self.M_size1, dtype=self.dtype))
         trunc_normal(self.bias, std=.02)
         trunc_normal(self.cls, std=.02)
         self.tfb = nn.ModuleList([GenericTFB(self.M_size1, self.hA, self.dtype) for _ in range(self.tK)])
 
     def forward(self, x):  # S x C x D -> x
-        x = x.transpose(1, 2)  # S x D x C
-
-        savespace = torch.zeros(x.shape[2], x.shape[0] + 1, self.M_size1, dtype=self.dtype).to(device)  # C x S x D
-        savespace = torch.einsum('lm,jmi -> ijl', self.weight, x)
-        savespace = torch.cat((self.cls, savespace), dim=1)  # ! -> from C+1 x S x D to C+1 x S+1 x D
+        x = x.transpose(-2, -1)  # S x D x C
+        savespace = torch.einsum('lm,bjmi -> bijl', self.weight, x)
+        cls = self.cls.expand(savespace.size(0), -1, -1, -1)
+        savespace = torch.cat((cls, savespace), dim=2)  # ! -> from C+1 x S x D to C+1 x S+1 x D
         savespace = torch.add(savespace, self.bias)  # z -> C x S x D
 
         for tfb in self.tfb:
@@ -242,7 +229,7 @@ class TTM(nn.Module):  # Temporal transformer module
 
         self.weight = nn.Parameter(torch.randn(self.M_size1, self.input.shape[1] * self.input.shape[2], dtype=self.dtype))
         self.bias = nn.Parameter(torch.zeros(self.avgf + 1, self.M_size1, dtype=self.dtype))
-        self.cls = nn.Parameter(torch.zeros(1, self.M_size1, dtype=self.dtype))
+        self.cls = nn.Parameter(torch.zeros(1, 1, self.M_size1, dtype=self.dtype))
         trunc_normal(self.bias, std=.02)
         trunc_normal(self.cls, std=.02)
         self.tfb = nn.ModuleList([TemporalTFB(self.M_size1, self.hA, self.avgf, self.dtype) for _ in range(self.tK)])
@@ -250,25 +237,26 @@ class TTM(nn.Module):  # Temporal transformer module
         self.lnorm_extra = nn.LayerNorm(self.M_size1, dtype=self.dtype)  # EXPERIMENTAL
 
     def forward(self, x):
-        input = x.transpose(0, 2)  # D x S x C
-        inputc = torch.zeros(self.avgf, input.shape[1], input.shape[2], dtype=self.dtype).to(device)  # M x S x C
-        for i in range(0, self.avgf):  # each i consists self.input.shape[0]/avgf
+        input = x.transpose(1, 3)  # D x S x C
+        inputc = torch.zeros(input.shape[0], self.avgf, input.shape[-2], input.shape[-1], dtype=self.dtype).to(device)  # M x S x C
+
+        for i in range(0, self.avgf):  # each i consists self.input.shape[-3]/avgf
             for j in range(int(i * self.seg), int((i + 1) * self.seg)):  # int(i*self.seg), int((i+1)*self.seg)
-                inputc[i, :, :] = inputc[i, :, :] + input[j, :, :]
-            inputc[i, :, :] = inputc[i, :, :] / self.seg
+                inputc[:, i, :, :] = inputc[:, i, :, :] + input[:, j, :, :]
+            inputc[:, i, :, :] = inputc[:, i, :, :] / self.seg
 
-        altx = inputc.reshape(self.avgf, input.shape[1] * input.shape[2]).to(device)  # M x L -> M x (S*C)
+        altx = inputc.reshape(inputc.shape[0], self.avgf, input.shape[-2] * input.shape[-1]).to(device)  # M x L -> M x (S*C)
+        savespace = torch.einsum('lm,bim -> bil', self.weight, altx.clone())
 
-        savespace = torch.zeros(self.avgf, self.M_size1, dtype=self.dtype).to(device)  # M x D
-        savespace = torch.einsum('lm,im -> il', self.weight, altx.clone())
-        savespace = torch.cat((self.cls, savespace), dim=0)
+        cls = self.cls.expand(savespace.size(0), -1, -1)
+        savespace = torch.cat((cls, savespace), dim=1)
         savespace = torch.add(savespace, self.bias)  # z -> M x D
 
         for tfb in self.tfb:
             savespace = tfb(x, savespace)
 
         savespace = self.lnorm_extra(savespace)  # EXPERIMENTAL
-        return savespace.reshape(self.avgf + 1, input.shape[1], input.shape[2])
+        return savespace.reshape(savespace.shape[0], self.avgf + 1, input.shape[-2], input.shape[-1])
 
 
 class CNNdecoder(nn.Module):  # EEGformer decoder
@@ -287,15 +275,17 @@ class CNNdecoder(nn.Module):  # EEGformer decoder
         self.relu = nn.ReLU()
 
     def forward(self, x):  # x -> M x S x C
-        x = x.transpose(0, 1).transpose(1, 2)  # S x C x M
-        x = self.cvd1(x)  # S x M
+        x = x.transpose(-3, -2).transpose(-2, -1)  # S x C x M
+        B, S, C, M = x.shape
+        x = self.cvd1(x.reshape(B * S, C, M))  # S x M
         x = self.relu(x)
         x = x[:, 0, :] # can be replaced with x.squeeze(x,1) in torch 2.0 or higher
-        x = self.cvd2(x).transpose(0, 1)  # N x M transposed to M x N
+        x = x.reshape(B, S, x.shape[-1])
+        x = self.cvd2(x).transpose(-2, -1)  # N x M transposed to M x N
         x = self.relu(x)
         x = self.cvd3(x)  # M/2 x N
         x = self.relu(x)
-        x = self.fc(x.reshape(1, x.shape[0] * x.shape[1]))
+        x = self.fc(x.reshape(x.shape[0], 1, x.shape[-2] * x.shape[-1]))
 
         return x
 
@@ -327,13 +317,14 @@ class EEGformer(nn.Module):
         self.cnndecoder = CNNdecoder(self.outshape4, self.num_cls, self.cfs, self.dtype)
 
     def forward(self, x):
-        x = self.odcm(x.transpose(0, 1))
+        if len(x.shape) < 3:
+            x = x.reshape(1, x.shape[0], x.shape[1])
+        x = self.odcm(x.transpose(-2, -1))
         x = self.rtm(x)
         x = self.stm(x)
         x = self.ttm(x)
         x = self.cnndecoder(x)
-
-        return torch.softmax(x, dim=1)
+        return torch.softmax(x, dim=-1)
 
     # CE - uses one hot encoded label or similar(such as multi class probability label)
     def eegloss(self, xf, label, L1_reg_const):  # CE Loss with L1 regularization
@@ -368,14 +359,18 @@ class EEGformer(nn.Module):
 
     # BCE - does not need one hot encoding
     def bceloss(self, xf, label):  # BCE loss
-        ls = -(label * torch.log(xf[:, 1]) + (1 - label) * torch.log(xf[:, 0]))
+        if len(xf.shape)<3:
+            xf = xf.reshape(1, xf.shape[0], xf.shape[1])
+        ls = -(label * torch.log(xf[:, :, 1]) + (1 - label) * torch.log(xf[:, :, 0]))
         ls = torch.mean(ls)
         return ls
 
     def bceloss_w(self, xf, label, numpos, numtot):  # Weighted BCE loss
+        if len(xf.shape)<3:
+            xf = xf.reshape(1, xf.shape[0], xf.shape[1])
         w0 = numtot / (2 * (numtot - numpos))
         w1 = numtot / (2 * numpos)
-        ls = -(w1 * label * torch.log(xf[:, 1]) + w0 * (1 - label) * torch.log(xf[:, 0]))
+        ls = -(w1 * label * torch.log(xf[:, :, 1]) + w0 * (1 - label) * torch.log(xf[:, :, 0]))
         ls = torch.mean(ls)
         return ls
 
