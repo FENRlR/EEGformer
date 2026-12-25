@@ -285,7 +285,8 @@ class CNNdecoder(nn.Module):  # EEGformer decoder
         x = self.relu(x)
         x = self.cvd3(x)  # M/2 x N
         x = self.relu(x)
-        x = self.fc(x.reshape(x.shape[0], 1, x.shape[-2] * x.shape[-1]))
+        #x = self.fc(x.reshape(x.shape[0], 1, x.shape[-2] * x.shape[-1]))
+        x = self.fc(x.reshape(x.shape[0], x.shape[-2] * x.shape[-1]))
 
         return x
 
@@ -361,16 +362,16 @@ class EEGformer(nn.Module):
     def bceloss(self, xf, label):  # BCE loss
         if len(xf.shape)<3:
             xf = xf.reshape(1, xf.shape[0], xf.shape[1])
-        ls = -(label * torch.log(xf[:, :, 1]) + (1 - label) * torch.log(xf[:, :, 0]))
+        ls = -(label * torch.log(xf[:, 1]) + (1 - label) * torch.log(xf[:, 0]))
         ls = torch.mean(ls)
         return ls
 
     def bceloss_w(self, xf, label, numpos, numtot):  # Weighted BCE loss
-        if len(xf.shape)<3:
-            xf = xf.reshape(1, xf.shape[0], xf.shape[1])
+        if len(xf.shape)==1:
+            xf = xf.reshape(xf.shape[0], 1)
         w0 = numtot / (2 * (numtot - numpos))
         w1 = numtot / (2 * numpos)
-        ls = -(w1 * label * torch.log(xf[:, :, 1]) + w0 * (1 - label) * torch.log(xf[:, :, 0]))
+        ls = -(w1 * label * torch.log(xf[:, 1]) + w0 * (1 - label) * torch.log(xf[:, 0]))
         ls = torch.mean(ls)
         return ls
 

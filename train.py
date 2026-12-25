@@ -131,10 +131,12 @@ for i in range(epoch):
         evoutputs = torch.zeros(evalx.shape[0]).to(device)
         tempoutputs = torch.zeros(evoutputs.shape[0], num_cls).to(device)
         evlabel = evaly.to(dtype).to(device)
+
         for z in range(evoutputs.shape[0]):
             evinputs = evalx[z].to(dtype).to(device)
             tempoutputs[z] = model(evinputs)
             evoutputs[z] = torch.argmax(tempoutputs[z].unsqueeze(0), dim=1)
+
         eval_loss = model.bceloss_w(tempoutputs, evlabel, truenum, esry.shape[0])
         logeval[-1] += eval_loss.item()
 
