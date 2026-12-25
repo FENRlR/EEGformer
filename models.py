@@ -285,7 +285,6 @@ class CNNdecoder(nn.Module):  # EEGformer decoder
         x = self.relu(x)
         x = self.cvd3(x)  # M/2 x N
         x = self.relu(x)
-        #x = self.fc(x.reshape(x.shape[0], 1, x.shape[-2] * x.shape[-1]))
         x = self.fc(x.reshape(x.shape[0], x.shape[-2] * x.shape[-1]))
 
         return x

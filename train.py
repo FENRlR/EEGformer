@@ -21,7 +21,7 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # - Number of Channels : 1
 esrinput = torch.tensor(pd.read_csv("./Epileptic Seizure Recognition/Epileptic Seizure Recognition.csv").values[0:, 1:178].astype(np.float32)) # truncation : 178 -> 177
-esrlabel = torch.tensor(pd.read_csv("./Epileptic Seizure Recognition/Epileptic Seizure Recognition.csv").values[0:, 179].astype(np.float32)).unsqueeze(-1) # label stands at 179
+esrlabel = torch.tensor(pd.read_csv("./Epileptic Seizure Recognition/Epileptic Seizure Recognition.csv").values[0:, 179].astype(np.float32)) # label stands at 179
 
 for i in range(esrlabel.shape[0]):
     if esrlabel[i] != 1:
@@ -80,7 +80,7 @@ CF_second = 2
 
 # dtype = torch.float16
 dtype = torch.float32
-epoch = 100
+epoch = 5#100
 bs = 750 #500
 
 keep_latest3 = True
@@ -130,7 +130,6 @@ for i in range(epoch):
     with torch.no_grad():
         evoutputs = torch.zeros(evalx.shape[0]).to(device)
         tempoutputs = torch.zeros(evoutputs.shape[0], num_cls).to(device)
-
         evlabel = evaly.to(dtype).to(device)
 
         for z in range(evoutputs.shape[0]):
