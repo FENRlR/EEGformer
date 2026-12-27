@@ -28,5 +28,5 @@ spe = 0.9875
 ![Alt text](resources/Figure_1.png)
 
 ## TODO
-- [ ] Option for Dropouts
+- [x] Option for Dropouts
 - [ ] Interpolation

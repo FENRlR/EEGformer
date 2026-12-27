@@ -12,7 +12,6 @@ import models
 import utils
 
 os.environ["CUDA_VISIBLE_DEVICES"] = "0"
-torch.manual_seed(1234)
 
 print(f"CUDA : {torch.cuda.is_available()}")
 

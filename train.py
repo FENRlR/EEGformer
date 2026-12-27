@@ -13,7 +13,7 @@ import models
 import utils
 
 os.environ["CUDA_VISIBLE_DEVICES"] = "0"
-torch.manual_seed(1557)
+torch.manual_seed(1234)
 
 print(f"CUDA : {torch.cuda.is_available()}")
 
@@ -78,12 +78,15 @@ num_heads_ttm = 11
 num_submatrices = 10
 CF_second = 2
 
+drop_p = 0.1#0.2 # dropout probability
+lr = 1e-04 #2e-04 # learning rate
+
 # dtype = torch.float16
 dtype = torch.float32
-epoch = 100
-bs = 750 #500
+epoch = 30#100
+bs = 105 #210 #750 #500
 
-keep_latest3 = True
+keep_latest3 = True #False
 
 load_pretrain = False
 
@@ -91,13 +94,13 @@ modelpath = ""
 if load_pretrain is True:
     model = torch.load(modelpath)
 else:
-    model = models.EEGformer(esrx[0], num_cls, input_channels, kernel_size, num_blocks, num_heads_rtm, num_heads_stm, num_heads_ttm, num_submatrices, CF_second, dtype)
+    model = models.EEGformer(esrx[0], num_cls, input_channels, kernel_size, num_blocks, num_heads_rtm, num_heads_stm, num_heads_ttm, num_submatrices, CF_second, drop_p, dtype)
 model.to(device)
 
 num_data = esry.squeeze().shape[0]
 
 # optimizer
-optimizer = torch.optim.AdamW(model.parameters(), lr=5e-04)  # 1e-05
+optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-2)  #5e-04# 1e-05
 
 preload = 0
 if load_pretrain is True:
@@ -110,10 +113,15 @@ for i in range(epoch):
     log.append(0)
     logeval.append(0)
     model.train()
+
+    perm = torch.randperm(num_data, device=esrx.device) # shuffle
+    esrx_t = esrx[perm]
+    esry_t = esry[perm]
+
     for j in range((int)(num_data / bs)):
         optimizer.zero_grad()
-        label = esry[j * bs:j * bs + bs].to(dtype).to(device)
-        inputs = esrx[j * bs:j * bs + bs].to(dtype).to(device)
+        label = esry_t[j * bs:j * bs + bs].to(dtype).to(device)
+        inputs = esrx_t[j * bs:j * bs + bs].to(dtype).to(device)
         outputs = model(inputs)
 
         #loss = model.eegloss(outputs, label, 0.005)# needs one hot encoding, L1_reg_const = 0.005
@@ -137,7 +145,7 @@ for i in range(epoch):
             tempoutputs[z] = model(evinputs)
             evoutputs[z] = torch.argmax(tempoutputs[z].unsqueeze(0), dim=1)
 
-        eval_loss = model.bceloss_w(tempoutputs, evlabel, truenum, esry.shape[0])
+        eval_loss = model.bceloss(tempoutputs, evlabel)
         logeval[-1] += eval_loss.item()
 
         tp, fp, tn, fn = utils.dscm(evoutputs, evlabel)

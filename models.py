@@ -53,7 +53,7 @@ class Mlp(nn.Module): # Multilayer perceptron
 
 
 class GenericTFB(nn.Module):
-    def __init__(self, emb_size, num_heads, dtype):
+    def __init__(self, emb_size, num_heads, drop_p, dtype):
         super(GenericTFB, self).__init__()
 
         self.M_size1 = emb_size  # -> D
@@ -65,7 +65,11 @@ class GenericTFB(nn.Module):
 
         self.lnorm = nn.LayerNorm(self.M_size1, dtype=self.dtype)  # LayerNorm operation for dimension D
         self.lnormz = nn.LayerNorm(self.M_size1, dtype=self.dtype)  # LayerNorm operation for z
-        self.mlp = Mlp(in_features=self.M_size1, hidden_features=int(self.M_size1 * 4), act_layer=nn.GELU, dtype=self.dtype)  # mlp_ratio=4
+
+        self.drop_p = drop_p
+        self.drop = nn.Dropout(self.drop_p)
+
+        self.mlp = Mlp(in_features=self.M_size1, hidden_features=int(self.M_size1 * 4), act_layer=nn.GELU, drop=self.drop_p, dtype=self.dtype)  # mlp_ratio=4
 
     def forward(self, x, savespace):
         qkvspace = torch.einsum('xhdm,bijm -> xbijhd', self.Wqkv, self.lnorm(savespace))  # Q, K, V
@@ -84,7 +88,7 @@ class GenericTFB(nn.Module):
 
 
 class TemporalTFB(nn.Module):
-    def __init__(self, emb_size, num_heads, avgf, dtype):
+    def __init__(self, emb_size, num_heads, avgf, drop_p, dtype):
         super(TemporalTFB, self).__init__()
 
         self.avgf = avgf  # average factor (M)
@@ -97,7 +101,9 @@ class TemporalTFB(nn.Module):
 
         self.lnorm = nn.LayerNorm(self.M_size1, dtype=self.dtype)  # LayerNorm operation for dimension D
         self.lnormz = nn.LayerNorm(self.M_size1, dtype=self.dtype)  # LayerNorm operation for z
-        self.mlp = Mlp(in_features=self.M_size1, hidden_features=int(self.M_size1 * 4), act_layer=nn.GELU, dtype=self.dtype)  # mlp_ratio=4
+
+        self.drop_p = drop_p
+        self.mlp = Mlp(in_features=self.M_size1, hidden_features=int(self.M_size1 * 4), act_layer=nn.GELU, drop=self.drop_p,dtype=self.dtype)  # mlp_ratio=4
 
     def forward(self, x, savespace):
         qkvspace = torch.einsum('xhdm,bim -> xbihd', self.Wqkv, self.lnorm(savespace))  # Q, K, V
@@ -140,11 +146,12 @@ class ODCM(nn.Module):
 
 
 class RTM(nn.Module):  # Regional transformer module
-    def __init__(self, input, num_blocks, num_heads, dtype):  # input -> S x C x D
+    def __init__(self, input, num_blocks, num_heads, drop_p, dtype):  # input -> S x C x D
         super(RTM, self).__init__()
         self.inputshape = input.transpose(0, 1).transpose(1, 2).shape  # C x D x S
         self.M_size1 = self.inputshape[1]  # -> D
         self.dtype = dtype
+        self.drop_p = drop_p
 
         self.tK = num_blocks  # number of transformer blocks - K in the paper
         self.hA = num_heads  # number of multi-head self-attention units (A is the number of units in a block)
@@ -158,7 +165,7 @@ class RTM(nn.Module):  # Regional transformer module
         self.cls = nn.Parameter(torch.zeros(1, self.inputshape[2], 1, self.M_size1, dtype=self.dtype))
         trunc_normal(self.bias, std=.02)
         trunc_normal(self.cls, std=.02)
-        self.tfb = nn.ModuleList([GenericTFB(self.M_size1, self.hA, self.dtype) for _ in range(self.tK)])
+        self.tfb = nn.ModuleList([GenericTFB(self.M_size1, self.hA, self.drop_p, self.dtype) for _ in range(self.tK)])
 
     def forward(self, x):
         x = x.transpose(-3, -2).transpose(-2, -1)  # C x D x S
@@ -175,11 +182,12 @@ class RTM(nn.Module):  # Regional transformer module
 
 
 class STM(nn.Module):  # Synchronous transformer module
-    def __init__(self, input, num_blocks, num_heads, dtype):  # input -> # S x C x D
+    def __init__(self, input, num_blocks, num_heads, drop_p, dtype):  # input -> # S x C x D
         super(STM, self).__init__()
         self.inputshape = input.transpose(1, 2).shape  # S x D x C (S x Le x C in the paper)
         self.M_size1 = self.inputshape[1]  # -> D
         self.dtype = dtype
+        self.drop_p = drop_p
 
         self.tK = num_blocks  # number of transformer blocks - K in the paper
         self.hA = num_heads  # number of multi-head self-attention units (A is the number of units in a block)
@@ -193,7 +201,7 @@ class STM(nn.Module):  # Synchronous transformer module
         self.cls = nn.Parameter(torch.zeros(1, self.inputshape[2], 1, self.M_size1, dtype=self.dtype))
         trunc_normal(self.bias, std=.02)
         trunc_normal(self.cls, std=.02)
-        self.tfb = nn.ModuleList([GenericTFB(self.M_size1, self.hA, self.dtype) for _ in range(self.tK)])
+        self.tfb = nn.ModuleList([GenericTFB(self.M_size1, self.hA, self.drop_p, self.dtype) for _ in range(self.tK)])
 
     def forward(self, x):  # S x C x D -> x
         x = x.transpose(-2, -1)  # S x D x C
@@ -209,12 +217,13 @@ class STM(nn.Module):  # Synchronous transformer module
 
 
 class TTM(nn.Module):  # Temporal transformer module
-    def __init__(self, input, num_submatrices, num_blocks, num_heads, dtype):  # input -> # C x S x D
+    def __init__(self, input, num_submatrices, num_blocks, num_heads, drop_p, dtype):  # input -> # C x S x D
         super(TTM, self).__init__()
         self.dtype = dtype
         self.avgf = num_submatrices  # average factor (M)
         self.input = input.transpose(0, 2)  # D x S x C
         self.seg = self.input.shape[0] / self.avgf
+        self.drop_p = drop_p
 
         if self.input.shape[0] % self.avgf != 0 or int(self.input.shape[0] / self.avgf) == 0:
             print(f"ERROR 3 - TTM : self.seg = {self.seg} != {self.input.shape[0]}/{self.avgf}")
@@ -232,7 +241,7 @@ class TTM(nn.Module):  # Temporal transformer module
         self.cls = nn.Parameter(torch.zeros(1, 1, self.M_size1, dtype=self.dtype))
         trunc_normal(self.bias, std=.02)
         trunc_normal(self.cls, std=.02)
-        self.tfb = nn.ModuleList([TemporalTFB(self.M_size1, self.hA, self.avgf, self.dtype) for _ in range(self.tK)])
+        self.tfb = nn.ModuleList([TemporalTFB(self.M_size1, self.hA, self.avgf, self.drop_p, self.dtype) for _ in range(self.tK)])
 
         self.lnorm_extra = nn.LayerNorm(self.M_size1, dtype=self.dtype)  # EXPERIMENTAL
 
@@ -260,7 +269,7 @@ class TTM(nn.Module):  # Temporal transformer module
 
 
 class CNNdecoder(nn.Module):  # EEGformer decoder
-    def __init__(self, input, num_cls, CF_second, dtype):  # input -> # M x S x C
+    def __init__(self, input, num_cls, CF_second, drop_p, dtype):  # input -> # M x S x C
         super(CNNdecoder, self).__init__()
         self.input = input.transpose(0, 1).transpose(1, 2)  # S x C x M
         self.s = self.input.shape[0]  # S
@@ -268,9 +277,13 @@ class CNNdecoder(nn.Module):  # EEGformer decoder
         self.m = self.input.shape[2]  # M
         self.n = CF_second
         self.dtype = dtype
+        self.drop_p = drop_p
         self.cvd1 = nn.Conv1d(in_channels=self.c, out_channels=1, kernel_size=1, dtype=self.dtype)  # S x M
         self.cvd2 = nn.Conv1d(in_channels=self.s, out_channels=self.n, kernel_size=1, dtype=self.dtype)
         self.cvd3 = nn.Conv1d(in_channels=self.m, out_channels=int(self.m / 2), kernel_size=1, dtype=self.dtype)
+
+        self.drop = nn.Dropout(self.drop_p)
+
         self.fc = nn.Linear(int(self.m / 2) * self.n, num_cls, dtype=self.dtype)
         self.relu = nn.ReLU()
 
@@ -285,13 +298,15 @@ class CNNdecoder(nn.Module):  # EEGformer decoder
         x = self.relu(x)
         x = self.cvd3(x)  # M/2 x N
         x = self.relu(x)
-        x = self.fc(x.reshape(x.shape[0], x.shape[-2] * x.shape[-1]))
+        x = x.reshape(x.shape[0], x.shape[-2] * x.shape[-1])
+        x = self.drop(x)
+        x = self.fc(x)
 
         return x
 
 
 class EEGformer(nn.Module):
-    def __init__(self, input, num_cls, input_channels, kernel_size, num_blocks, num_heads_RTM, num_heads_STM, num_heads_TTM, num_submatrices, CF_second, dtype=torch.float32):
+    def __init__(self, input, num_cls, input_channels, kernel_size, num_blocks, num_heads_RTM, num_heads_STM, num_heads_TTM, num_submatrices, CF_second, drop_p=0.0, dtype=torch.float32):
         super(EEGformer, self).__init__()
         self.dtype = dtype
         self.ncf = 120
@@ -304,6 +319,7 @@ class EEGformer(nn.Module):
         self.hA_ttm = num_heads_TTM
         self.avgf = num_submatrices
         self.cfs = CF_second
+        self.drop_p = drop_p
 
         self.outshape1 = torch.zeros(self.input_channels, self.ncf, input.shape[0] - 3 * (self.kernel_size - 1)).to(device)
         self.outshape2 = torch.zeros(self.outshape1.shape[0], self.outshape1.shape[1] + 1, self.outshape1.shape[2]).to(device)
@@ -311,10 +327,10 @@ class EEGformer(nn.Module):
         self.outshape4 = torch.zeros(self.avgf + 1, self.outshape3.shape[1], self.outshape3.shape[0]).to(device)
 
         self.odcm = ODCM(input_channels, self.kernel_size, self.dtype)
-        self.rtm = RTM(self.outshape1, self.tK, self.hA_rtm, self.dtype)
-        self.stm = STM(self.outshape2, self.tK, self.hA_stm, self.dtype)
-        self.ttm = TTM(self.outshape3, self.avgf, self.tK, self.hA_ttm, self.dtype)
-        self.cnndecoder = CNNdecoder(self.outshape4, self.num_cls, self.cfs, self.dtype)
+        self.rtm = RTM(self.outshape1, self.tK, self.hA_rtm, self.drop_p, self.dtype)
+        self.stm = STM(self.outshape2, self.tK, self.hA_stm, self.drop_p, self.dtype)
+        self.ttm = TTM(self.outshape3, self.avgf, self.tK, self.hA_ttm, self.drop_p, self.dtype)
+        self.cnndecoder = CNNdecoder(self.outshape4, self.num_cls, self.cfs, self.drop_p, self.dtype)
 
     def forward(self, x):
         if len(x.shape) < 3:
@@ -365,7 +381,7 @@ class EEGformer(nn.Module):
         ls = torch.mean(ls)
         return ls
 
-    def bceloss_w(self, xf, label, numpos, numtot):  # Weighted BCE loss
+    def bceloss_w(self, xf, label, numpos, numtot, eps=1e-7):  # Weighted BCE loss
         if len(xf.shape) == 1:
             xf = xf.reshape(1, xf.shape[0])
         w0 = numtot / (2 * (numtot - numpos))
