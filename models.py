@@ -67,7 +67,6 @@ class GenericTFB(nn.Module):
         self.lnormz = nn.LayerNorm(self.M_size1, dtype=self.dtype)  # LayerNorm operation for z
 
         self.drop_p = drop_p
-        self.drop = nn.Dropout(self.drop_p)
 
         self.mlp = Mlp(in_features=self.M_size1, hidden_features=int(self.M_size1 * 4), act_layer=nn.GELU, drop=self.drop_p, dtype=self.dtype)  # mlp_ratio=4
 
@@ -75,10 +74,10 @@ class GenericTFB(nn.Module):
         qkvspace = torch.einsum('xhdm,bijm -> xbijhd', self.Wqkv, self.lnorm(savespace))  # Q, K, V
 
         # - Attention score
-        atspace = (qkvspace[0].clone().transpose(-1, -2) / math.sqrt(self.Dh)) @ qkvspace[1].clone().transpose(-1, -2).transpose(-2, -1)
+        atspace = (qkvspace[0].clone().transpose(-3, -2) / math.sqrt(self.Dh)) @ qkvspace[1].clone().transpose(-3, -2).transpose(-2, -1)
 
         # - Intermediate vectors
-        imv = (atspace.clone() @ qkvspace[2].clone().transpose(-1, -2)).transpose(-1, -2)
+        imv = (atspace.clone() @ qkvspace[2].clone().transpose(-3, -2)).transpose(-3, -2)
 
         # - NEW Z
         savespace = torch.einsum('nm,bijm -> bijn', self.Wo, imv.clone().reshape(imv.shape[0], x.shape[-1], x.shape[-3] + 1, self.M_size1)) + savespace  # z'
